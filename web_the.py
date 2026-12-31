@@ -1,5 +1,5 @@
 import streamlit as st
-from PIL import Image, ImageEnhance
+from PIL import Image, ImageEnhance, ImageOps
 import cv2
 import numpy as np
 from rembg import remove, new_session
@@ -333,8 +333,9 @@ def crop_final_image(no_bg_img, manual_angle, target_ratio, detector_type="Media
             zoom_factor = 2.2
             top_offset = 0.5
 
-        crop_h = int(h * zoom_factor) 
-        crop_w = int(crop_h * target_ratio)
+        crop_h = max(1, int(round(h * zoom_factor)))
+        # Khung 4x6 = 2:3; chiều rộng được tính từ chiều cao, không ép méo ảnh.
+        crop_w = max(1, int(round(crop_h * target_ratio)))
         face_center_x = x + w // 2
         top_y = int(y - (h * top_offset)) 
         left_x = int(face_center_x - crop_w // 2)
@@ -458,10 +459,27 @@ def create_pdf(img_person, size_type):
     else: 
         w_mm, h_mm, cols, rows, margin_x, margin_y = 30, 40, 3, 3, 5, 10
 
+    # Đặt ảnh theo tỷ lệ gốc trong khung, tuyệt đối không kéo giãn khuôn mặt.
+    src_w, src_h = img_person.size
+    src_ratio = src_w / src_h
+    frame_ratio = w_mm / h_mm
+    if src_ratio > frame_ratio:
+        draw_w = w_mm
+        draw_h = w_mm / src_ratio
+    else:
+        draw_h = h_mm
+        draw_w = h_mm * src_ratio
+
     for r in range(rows):
         for c in range(cols):
             gap = 4 if "4x6" in size_type else 2
-            pdf.image(temp_img_path, x=margin_x + c * (w_mm + gap), y=margin_y + r * (h_mm + gap), w=w_mm, h=h_mm)
+            frame_x = margin_x + c * (w_mm + gap)
+            frame_y = margin_y + r * (h_mm + gap)
+            draw_x = frame_x + (w_mm - draw_w) / 2
+            draw_y = frame_y + (h_mm - draw_h) / 2
+            pdf.set_fill_color(255, 255, 255)
+            pdf.rect(frame_x, frame_y, w_mm, h_mm, style="F")
+            pdf.image(temp_img_path, x=draw_x, y=draw_y, w=draw_w, h=draw_h)
     return bytes(pdf.output())
 
 def create_print_layout_preview(img_person, size_type):
@@ -479,10 +497,19 @@ def create_print_layout_preview(img_person, size_type):
     else: 
         target_w, target_h, rows, cols, start_x, start_y, gap = 354, 472, 3, 3, 80, 120, 40
 
-    img_resized = img_person.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    # Giữ nguyên tỷ lệ ảnh; nếu tỷ lệ nguồn khác khung 4x6 thì chừa nền trắng.
+    img_resized = ImageOps.contain(
+        img_person.convert("RGB"),
+        (target_w, target_h),
+        method=Image.Resampling.LANCZOS
+    )
     for r in range(rows):
         for c in range(cols):
-            bg_paper.paste(img_resized, (start_x + c * (target_w + gap), start_y + r * (target_h + gap)))
+            frame_x = start_x + c * (target_w + gap)
+            frame_y = start_y + r * (target_h + gap)
+            paste_x = frame_x + (target_w - img_resized.width) // 2
+            paste_y = frame_y + (target_h - img_resized.height) // 2
+            bg_paper.paste(img_resized, (paste_x, paste_y))
     return bg_paper
 
 # --- 3. GIAO DIỆN DESIGN THƯƠNG MẠI ---
